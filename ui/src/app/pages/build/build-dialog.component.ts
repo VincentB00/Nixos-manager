@@ -106,7 +106,7 @@ import type { AfterBuild, DeployPreflight, DeployTarget, HardwareChoice, KeepCon
                 <ol class="steps">
                   <li>Copy the working copy to a private temp folder on the target (rsync, or tar over ssh)</li>
                   <li>On the target, as root: preserve its <code>/etc/nixos/flake.lock</code>{{ upgrade ? ' (not with upgrade)' : '' }}, {{ useWorkspaceHardware ? 'keep the hardware-configuration.nix from the working copy' : 'copy its own hardware-configuration.nix over the one from the working copy' }}, clear /etc/nixos and copy the working copy there</li>
-                  <li>Run <code>nixos-rebuild {{ action }}</code> there{{ p.kind === 'flake' ? ' --flake /etc/nixos#' + (host || '') : '' }}{{ allowUnfreeEnv && p.kind === 'flake' ? ' --impure' : '' }}</li>
+                  <li>Run <code>nixos-rebuild {{ action }}</code> there{{ p.kind === 'flake' ? ' --flake /etc/nixos#' + (host || '') : '' }}{{ allowUnfreeEnv && p.kind === 'flake' ? ' --impure' : '' }}{{ keepGoing ? ' --keep-going' : '' }}</li>
                   <li>Remove the temp folder on the target (always, also after a failure or a stop)</li>
                 </ol>
                 No nix trust is needed (everything runs as root there); only sudo on the target. Nothing is built on this machine.
@@ -144,7 +144,7 @@ import type { AfterBuild, DeployPreflight, DeployTarget, HardwareChoice, KeepCon
                 <li>Evaluate and build the system from the working copy on this machine{{ t.build_host ? ', compiling on ' + t.build_host : '' }}</li>
                 @if (!check()?.is_root) { <li>Check that your user is trusted by nix on the target; if not, grant it temporarily via sudo and remove it again at the end</li> }
                 <li>Copy the result to the target over SSH</li>
-                <li>Run <code>nixos-rebuild {{ action }}</code> there{{ t.use_remote_sudo ? ' with sudo' : '' }}</li>
+                <li>Run <code>nixos-rebuild {{ action }}</code> there{{ t.use_remote_sudo ? ' with sudo' : '' }}{{ keepGoing ? ' --keep-going' : '' }}</li>
               </ol>
               /etc/nixos on this machine and on the target are not touched; no local password is needed.
               @if (checking()) { <div style="margin-top:6px"><mat-progress-bar mode="indeterminate" /></div> }
@@ -191,7 +191,7 @@ import type { AfterBuild, DeployPreflight, DeployTarget, HardwareChoice, KeepCon
               <li>Copy <code>/etc/nixos/hardware-configuration.nix</code> into the working copy{{ p.etc_has_hardware_config ? '' : ' (none there now)' }}</li>
               <li>Resolve a <code>configuration.nix</code> conflict if any</li>
               <li>Clear <code>/etc/nixos</code> and copy the working copy there</li>
-              <li>Run <code>nixos-rebuild {{ action }}</code>{{ p.kind === 'flake' ? ' --flake /etc/nixos#' + (host || '') : '' }}{{ buildHost() ? ' --build-host ' + buildHost()!.ssh_target + ' (compiles on the builder)' : '' }}</li>
+              <li>Run <code>nixos-rebuild {{ action }}</code>{{ p.kind === 'flake' ? ' --flake /etc/nixos#' + (host || '') : '' }}{{ buildHost() ? ' --build-host ' + buildHost()!.ssh_target + ' (compiles on the builder)' : '' }}{{ keepGoing ? ' --keep-going' : '' }}</li>
             </ol>
           </div>
         </div>
@@ -275,7 +275,11 @@ import type { AfterBuild, DeployPreflight, DeployTarget, HardwareChoice, KeepCon
         <div class="row">
           <mat-checkbox [(ngModel)]="upgrade">{{ target() ? 'Upgrade: update flake inputs first' : 'Upgrade: drop flake.lock so all inputs update (sync.sh --upgrade)' }}</mat-checkbox>
           @if (!target()) { <mat-checkbox [(ngModel)]="skipSync">Skip sync: rebuild /etc/nixos as it is now</mat-checkbox> }
+          <mat-checkbox [(ngModel)]="keepGoing">Keep going: when a package fails to build, still build everything else (--keep-going)</mat-checkbox>
         </div>
+        @if (keepGoing) {
+          <div class="muted" style="font-size:.85em; margin-left:30px">The build still ends as failed and nothing is activated if any package failed, but the log then lists every failure in one run, and the next attempt only has the failed parts left to build.</div>
+        }
 
         </mat-expansion-panel>
 
@@ -354,6 +358,8 @@ export class BuildDialogComponent implements OnInit {
   action: RebuildAction = 'switch';
   upgrade = false;
   skipSync = false;
+  /** nixos-rebuild --keep-going: build what does not depend on a failed derivation. */
+  keepGoing = false;
   keep: KeepConfiguration | null = 'local';
   password = '';
   secretsPassword = '';
@@ -526,6 +532,7 @@ export class BuildDialogComponent implements OnInit {
       after_local: this.target() ? this.afterLocal : null,
       on_target: !!this.target() && this.onTarget,
       allow_unfree_env: !!this.target() && this.onTarget && this.allowUnfreeEnv,
+      keep_going: this.keepGoing,
     }).subscribe({
       next: job => {
         this.password = '';

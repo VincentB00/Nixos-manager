@@ -70,6 +70,13 @@ on_target: boolean,
  */
 allow_unfree_env: boolean, 
 /**
+ * Pass `--keep-going` to nixos-rebuild: when one derivation fails to
+ * build, everything that does not depend on it is still built. The
+ * build fails at the end all the same, but one run reports every
+ * failure and the next attempt only has the failed parts left to do.
+ */
+keep_going: boolean, 
+/**
  * sudo password of the SSH user on the target. Used for the temporary
  * nix trust (only if the user is not trusted) and for activation; not
  * needed when the user is root or has passwordless sudo there.

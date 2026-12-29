@@ -76,6 +76,7 @@ enum Field {
     Host,
     Action,
     Upgrade,
+    KeepGoing,
     SkipSync,
     Hardware,
     After,
@@ -94,6 +95,7 @@ struct BuildForm {
     host_idx: usize,
     action: RebuildAction,
     upgrade: bool,
+    keep_going: bool,
     skip_sync: bool,
     workspace_hw: bool,
     after: Option<AfterBuild>,
@@ -106,7 +108,7 @@ struct BuildForm {
 impl BuildForm {
     fn new() -> Self {
         Self {
-            cursor: 0, target_idx: 0, on_target: false, build_on_idx: 0, host_idx: 0, action: RebuildAction::Switch, upgrade: false, skip_sync: false, workspace_hw: false,
+            cursor: 0, target_idx: 0, on_target: false, build_on_idx: 0, host_idx: 0, action: RebuildAction::Switch, upgrade: false, keep_going: false, skip_sync: false, workspace_hw: false,
             after: None, after_local: None, after_always: false, local_password: String::new(), target_password: String::new(),
         }
     }
@@ -126,6 +128,7 @@ impl BuildForm {
         }
         f.push(Field::Action);
         f.push(Field::Upgrade);
+        f.push(Field::KeepGoing);
         if !remote {
             f.push(Field::SkipSync);
         } else {
@@ -491,6 +494,7 @@ impl App {
             after_local: if target.is_some() { self.form.after_local } else { None },
             on_target: target.is_some() && self.form.on_target,
             allow_unfree_env: target.is_some() && self.form.on_target,
+            keep_going: self.form.keep_going,
         };
         let title = match &target {
             Some(t) if req.on_target => format!("nixos-rebuild {:?} on {} ({})", req.action, t.name, req.path),
@@ -954,6 +958,7 @@ fn key_build(app: &mut App, key: KeyEvent) -> bool {
                     app.form.action = all[if fwd { (i + 1) % all.len() } else { (i + all.len() - 1) % all.len() }];
                 }
                 Field::Upgrade => app.form.upgrade = !app.form.upgrade,
+                Field::KeepGoing => app.form.keep_going = !app.form.keep_going,
                 Field::SkipSync => app.form.skip_sync = !app.form.skip_sync,
                 Field::Hardware => app.form.workspace_hw = !app.form.workspace_hw,
                 Field::After => app.form.after = cycle_after(app.form.after),
@@ -1373,6 +1378,7 @@ fn draw_build(f: &mut Frame, app: &mut App, area: Rect) {
             Field::Host => ("Host", hosts.get(app.form.host_idx).cloned().unwrap_or_default()),
             Field::Action => ("Action", action_label.into()),
             Field::Upgrade => ("Upgrade", if app.form.upgrade { "yes — update all flake inputs".into() } else { "no — keep the pinned inputs".into() }),
+            Field::KeepGoing => ("Keep going", if app.form.keep_going { "yes — after a failed package, still build everything else (--keep-going)".into() } else { "no — stop at the first package that fails to build".into() }),
             Field::SkipSync => ("Skip sync", if app.form.skip_sync { "yes — rebuild /etc/nixos as it is".into() } else { "no — copy the working copy to /etc/nixos first".into() }),
             Field::Hardware => ("Hardware", if app.form.workspace_hw { "working copy's hardware-configuration.nix (the target's own file is ignored)".into() } else { "the target's own /etc/nixos/hardware-configuration.nix".into() }),
             Field::After => (if target.is_some() { "Target afterwards" } else { "Afterwards" }, after_label(app.form.after).into()),

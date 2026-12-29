@@ -26,7 +26,8 @@ Screens / keys (remote support completed 2026-10-22):
 - Build form (same `DeployRequest` as the web dialog): Deploy to (this
   machine | targets; selecting one runs `remote::check`), Mode (push |
   on-target), Build on (only for this machine: a target as `build_host`,
-  "build there, activate here"), Host, Action, Upgrade, Skip sync (local),
+  "build there, activate here"), Host, Action, Upgrade, Keep going
+  (`keep_going`, every mode; 2026-12-29), Skip sync (local),
   Hardware (target: its own file | working copy's file, with the warning
   only when the working copy is chosen; refuses to start when the check
   says `hardware_config == "none"` and the target's file was chosen),

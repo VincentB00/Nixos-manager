@@ -248,3 +248,24 @@ New pieces worth knowing:
 Not done from the review: global Add-something with best-file suggestion,
 auto-Validate, per-host filtering, diff before build, per-input flake
 update, command palette, job-log file:line links, unified file tree.
+
+## 2026-12-29: "Keep going" build option (Vincent's request)
+`DeployRequest.keep_going` (`#[serde(default)]`, off by default, not
+persisted) appends `--keep-going` to the nixos-rebuild command in all three
+places a rebuild is assembled: `deploy::build_script_with` (local build,
+build host, and the on-target mode, which reuses that script) and
+`remote::remote_script` (build here, activate there; the flag sits before
+`--sudo` / `--ask-sudo-password`). nixos-rebuild hands it to nix: after a
+failed derivation everything that does not depend on it is still built; the
+build still fails and nothing is activated.
+- Web: checkbox in the build dialog's Options row (Advanced panel) with a
+  one-line explanation when ticked; the "what will run" lists show the flag.
+- TUI: `Field::KeepGoing` row under Upgrade, shown for every mode.
+- Tests: `deploy::tests::keep_going_reaches_nixos_rebuild_only_when_asked`,
+  extra assertions in `remote::tests::remote_script_shape`. 183 tests pass.
+  TUI row checked in tmux; the web dialog was only type-checked (`npx ngc -p
+  tsconfig.app.json --noEmit` in ui/, a quick template check that does not
+  need `ng build`).
+- Adding a field to `DeployRequest` means touching every struct literal:
+  deploy.rs and remote.rs tests, `examples/dump_scripts.rs`, the TUI's
+  `start_build`, the web dialog's `start()`, then `scripts/gen-types.sh`.

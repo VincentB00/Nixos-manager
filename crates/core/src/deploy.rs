@@ -331,16 +331,18 @@ fi
         None => String::new(),
     };
     let impure = if env.impure && kind == ConfigKind::Flake { " --impure" } else { "" };
+    // passed on to nix: keep building what does not depend on a failed derivation
+    let keep_going = if req.keep_going { " --keep-going" } else { "" };
     let rebuild = match kind {
         ConfigKind::Flake => {
             let host = req.host.clone().unwrap_or_default();
             if host.is_empty() {
-                format!("nixos-rebuild {action} --flake \"$NIXOS_DIR\"{build_host_flag}{impure} 2>&1")
+                format!("nixos-rebuild {action} --flake \"$NIXOS_DIR\"{build_host_flag}{impure}{keep_going} 2>&1")
             } else {
-                format!("nixos-rebuild {action} --flake \"$NIXOS_DIR#{}\"{build_host_flag}{impure} 2>&1", host.replace('"', ""))
+                format!("nixos-rebuild {action} --flake \"$NIXOS_DIR#{}\"{build_host_flag}{impure}{keep_going} 2>&1", host.replace('"', ""))
             }
         }
-        _ => format!("nixos-rebuild {action}{build_host_flag} 2>&1"),
+        _ => format!("nixos-rebuild {action}{build_host_flag}{keep_going} 2>&1"),
     };
     // own session + stop-file polling (Stop button); sets RC
     s.push_str(&stoppable(&rebuild, stop_file));
@@ -608,7 +610,7 @@ mod tests {
             after_even_on_failure: false,
             after_local: None,
             on_target: false,
-            allow_unfree_env: false,
+            allow_unfree_env: false, keep_going: false,
         };
         let s = build_script(&req, Path::new("/home/u/nixos"), ConfigKind::Flake, 1000, 100, Path::new("/tmp/nm-stop"), None);
         assert!(s.contains("refusing to sync"));
@@ -653,7 +655,7 @@ mod tests {
             after_even_on_failure: false,
             after_local: None,
             on_target: false,
-            allow_unfree_env: false,
+            allow_unfree_env: false, keep_going: false,
         };
         let s = build_script(&req, Path::new("/home/u/nixos"), ConfigKind::Flake, 1000, 100, Path::new("/tmp/nm-stop"), None);
         assert!(s.contains("--build-host ") && s.contains("vincent@lg") && s.contains("NM_CMD='nixos-rebuild switch --flake \"$NIXOS_DIR#main\" --build-host "), "{s}");
@@ -671,7 +673,7 @@ mod tests {
     fn after_build_action_only_after_success() {
         let mut req = DeployRequest {
             path: "/w".into(), host: Some("main".into()), action: RebuildAction::Boot, upgrade: false, keep_configuration: Some(KeepConfiguration::Local), hardware: None,
-            skip_sync: false, password: "x".into(), secrets_password: None, target: None, target_sudo_password: None, build_host: None, after: Some(crate::types::AfterBuild::Reboot), after_even_on_failure: false, after_local: None, on_target: false, allow_unfree_env: false,
+            skip_sync: false, password: "x".into(), secrets_password: None, target: None, target_sudo_password: None, build_host: None, after: Some(crate::types::AfterBuild::Reboot), after_even_on_failure: false, after_local: None, on_target: false, allow_unfree_env: false, keep_going: false,
         };
         let s = build_script(&req, Path::new("/w"), ConfigKind::Flake, 1000, 100, Path::new("/tmp/nm-stop"), Some(Path::new("/home/u/.local/state/nixos-manager/logs/x.log")));
         let exit_at = s.find("if [ \"$RC\" -ne 0 ]; then exit \"$RC\"; fi").unwrap();
@@ -710,11 +712,32 @@ mod tests {
             after_even_on_failure: false,
             after_local: None,
             on_target: false,
-            allow_unfree_env: false,
+            allow_unfree_env: false, keep_going: false,
         };
         let s = build_script(&req, Path::new("/w"), ConfigKind::Legacy, 1000, 100, Path::new("/tmp/nm-stop"), None);
         assert!(s.contains("rm -f \"$NIXOS_DIR/flake.lock\""));
         assert!(!s.contains("Preserving"));
         assert!(s.contains("NM_CMD='nixos-rebuild boot 2>&1'"), "{s}");
+    }
+
+    #[test]
+    fn keep_going_reaches_nixos_rebuild_only_when_asked() {
+        let mut req = DeployRequest {
+            path: "/w".into(), host: Some("main".into()), action: RebuildAction::Switch, upgrade: false, keep_configuration: Some(KeepConfiguration::Local), hardware: None,
+            skip_sync: false, password: "x".into(), secrets_password: None, target: None, target_sudo_password: None, build_host: None, after: None, after_even_on_failure: false, after_local: None, on_target: false, allow_unfree_env: false, keep_going: false,
+        };
+        let off = build_script(&req, Path::new("/w"), ConfigKind::Flake, 1000, 100, Path::new("/tmp/nm-stop"), None);
+        assert!(!off.contains("--keep-going"), "{off}");
+        req.keep_going = true;
+        let flake = build_script(&req, Path::new("/w"), ConfigKind::Flake, 1000, 100, Path::new("/tmp/nm-stop"), None);
+        assert!(flake.contains("NM_CMD='nixos-rebuild switch --flake \"$NIXOS_DIR#main\" --keep-going 2>&1'"), "{flake}");
+        let legacy = build_script(&req, Path::new("/w"), ConfigKind::Legacy, 1000, 100, Path::new("/tmp/nm-stop"), None);
+        assert!(legacy.contains("NM_CMD='nixos-rebuild switch --keep-going 2>&1'"), "{legacy}");
+        // on-target mode (flake + --impure) and a build host keep their own flags too
+        let env = ScriptEnv { exports: vec![], impure: true };
+        let impure = build_script_with(&req, Path::new("/w"), ConfigKind::Flake, 0, 0, Path::new("/tmp/nm-stop"), None, &env);
+        assert!(impure.contains("--impure --keep-going 2>&1'"), "{impure}");
+        let st = std::process::Command::new("bash").arg("-n").arg("-c").arg(&flake).status().unwrap();
+        assert!(st.success(), "script must parse");
     }
 }

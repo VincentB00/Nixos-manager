@@ -65,6 +65,10 @@ pub fn remote_script(req: &DeployRequest, target: &DeployTarget, staged: &Path, 
     if let Some(bh) = target.build_host.as_deref().filter(|b| !b.trim().is_empty()) {
         cmd.push_str(&format!(" --build-host {}", sh(bh)));
     }
+    if req.keep_going {
+        // passed on to nix: keep building what does not depend on a failed derivation
+        cmd.push_str(" --keep-going");
+    }
     // nixos-rebuild's stderr is progress, not errors, and its final message is
     // split across stderr ("Done. The new configuration is ") and stdout (the
     // path): merged (2>&1) so the log stays in order and in one colour.
@@ -814,7 +818,7 @@ mod tests {
             after_even_on_failure: false,
             after_local: None,
             on_target: false,
-            allow_unfree_env: false,
+            allow_unfree_env: false, keep_going: false,
         };
         let t = DeployTarget { name: "server".into(), ssh_target: "vincent@cyber-server-1".into(), flake_host: Some("main".into()), build_host: None, use_remote_sudo: true, port: None };
         let s = remote_script(&req, &t, Path::new("/tmp/staged"), ConfigKind::Flake, "--sudo", Path::new("/tmp/nm-stop"));
@@ -833,6 +837,10 @@ mod tests {
         let sb = remote_script(&req_always, &t, Path::new("/tmp/staged"), ConfigKind::Flake, "--sudo", Path::new("/tmp/nm-stop"));
         assert!(sb.contains("trap 'NM_RC=$?"), "{sb}");
         assert!(!s.contains("shutdown"));
+        assert!(!s.contains("--keep-going"), "{s}");
+        let req_kg = DeployRequest { keep_going: true, ..req.clone() };
+        let sk = remote_script(&req_kg, &t, Path::new("/tmp/staged"), ConfigKind::Flake, "--sudo", Path::new("/tmp/nm-stop"));
+        assert!(sk.contains("--target-host 'vincent@cyber-server-1' --keep-going --sudo\"") && sk.contains("--keep-going --sudo 2>&1'") && sk.contains("--keep-going --ask-sudo-password 2>&1'"), "{sk}");
         // root targets skip the trust step entirely
         let root_t = DeployTarget { ssh_target: "root@h".into(), use_remote_sudo: false, ..t.clone() };
         let sr = remote_script(&req, &root_t, Path::new("/w"), ConfigKind::Flake, "--sudo", Path::new("/tmp/nm-stop"));
@@ -904,7 +912,7 @@ mod tests {
         assert!(!w.contains("secret"));
         let st = std::process::Command::new("bash").arg("-n").arg("-c").arg(&w).status().unwrap();
         assert!(st.success(), "wrapper must parse");
-        let mut req = DeployRequest { path: "/w".into(), host: Some("main".into()), action: RebuildAction::Switch, upgrade: false, keep_configuration: Some(crate::types::KeepConfiguration::Local), hardware: None, skip_sync: false, password: String::new(), secrets_password: None, target: None, target_sudo_password: None, build_host: None, after: None, after_even_on_failure: false, after_local: None, on_target: true, allow_unfree_env: true };
+        let mut req = DeployRequest { path: "/w".into(), host: Some("main".into()), action: RebuildAction::Switch, upgrade: false, keep_configuration: Some(crate::types::KeepConfiguration::Local), hardware: None, skip_sync: false, password: String::new(), secrets_password: None, target: None, target_sudo_password: None, build_host: None, after: None, after_even_on_failure: false, after_local: None, on_target: true, allow_unfree_env: true, keep_going: false };
         let env = crate::deploy::ScriptEnv { exports: vec![("NIX_CONFIG".into(), "experimental-features = nix-command flakes".into()), ("NIXPKGS_ALLOW_UNFREE".into(), "1".into())], impure: true };
         let sc = crate::deploy::build_script_with(&req, Path::new("/tmp/nixos-manager-deploy-abcd1234"), ConfigKind::Flake, 0, 0, Path::new("/tmp/nixos-manager-deploy-abcd1234.stop"), None, &env);
         assert!(sc.contains("export NIX_CONFIG='experimental-features = nix-command flakes'") && sc.contains("export NIXPKGS_ALLOW_UNFREE='1'"), "{sc}");
@@ -918,7 +926,7 @@ mod tests {
     #[test]
     fn port_reaches_every_ssh_call() {
         let t = DeployTarget { name: "p".into(), ssh_target: "vincent@h".into(), flake_host: Some("main".into()), build_host: None, use_remote_sudo: true, port: Some(2222) };
-        let req = DeployRequest { path: "/w".into(), host: Some("main".into()), action: RebuildAction::Switch, upgrade: false, keep_configuration: None, hardware: None, skip_sync: false, password: String::new(), secrets_password: None, target: None, target_sudo_password: None, build_host: None, after: None, after_even_on_failure: false, after_local: None, on_target: false, allow_unfree_env: false };
+        let req = DeployRequest { path: "/w".into(), host: Some("main".into()), action: RebuildAction::Switch, upgrade: false, keep_configuration: None, hardware: None, skip_sync: false, password: String::new(), secrets_password: None, target: None, target_sudo_password: None, build_host: None, after: None, after_even_on_failure: false, after_local: None, on_target: false, allow_unfree_env: false, keep_going: false };
         let s = remote_script(&req, &t, Path::new("/tmp/st"), ConfigKind::Flake, "--sudo", Path::new("/tmp/nm-stop"));
         assert!(s.starts_with("set -euo pipefail\nNM_SSH_OPTS=\"${NM_SSH_OPTS:-} -p 2222\"\n"), "{s}");
         assert!(s.contains("export NIX_SSHOPTS=\"${NIX_SSHOPTS:-} ${NM_SSH_OPTS:-} -o BatchMode=yes"), "{s}");
@@ -943,7 +951,7 @@ mod tests {
             let out = std::process::Command::new("bash").arg("-n").arg(&f).output().expect("bash");
             assert!(out.status.success(), "{label} does not parse:\n{}\n---\n{text}", String::from_utf8_lossy(&out.stderr));
         };
-        let req = DeployRequest { path: "/w".into(), host: Some("main".into()), action: RebuildAction::Switch, upgrade: true, keep_configuration: None, hardware: None, skip_sync: false, password: String::new(), secrets_password: None, target: None, target_sudo_password: None, build_host: None, after: None, after_even_on_failure: false, after_local: None, on_target: false, allow_unfree_env: false };
+        let req = DeployRequest { path: "/w".into(), host: Some("main".into()), action: RebuildAction::Switch, upgrade: true, keep_configuration: None, hardware: None, skip_sync: false, password: String::new(), secrets_password: None, target: None, target_sudo_password: None, build_host: None, after: None, after_even_on_failure: false, after_local: None, on_target: false, allow_unfree_env: false, keep_going: false };
         let t = DeployTarget { name: "x".into(), ssh_target: "vincent@h".into(), flake_host: None, build_host: Some("b".into()), use_remote_sudo: true, port: None };
         check("local deploy script", &remote_script(&req, &t, Path::new("/tmp/st"), ConfigKind::Flake, "--sudo", Path::new("/tmp/nm-stop")));
         check("local deploy script (legacy)", &remote_script(&req, &t, Path::new("/tmp/st"), ConfigKind::Legacy, "--use-remote-sudo", Path::new("/tmp/nm-stop")));
